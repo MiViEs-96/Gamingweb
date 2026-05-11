@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoSurvival Game</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="ui-container">
+        <!-- Nickname Screen -->
+        <div id="nickname-screen" class="screen">
+            <h1>GeoSurvival</h1>
+            <input type="text" id="nickname-input" placeholder="Inserisci il tuo nickname..." maxlength="15">
+            <button id="start-btn">Inizia</button>
+        </div>
+
+        <!-- Shape Selection Screen -->
+        <div id="shape-screen" class="screen hidden">
+            <h2>Scegli la tua figura</h2>
+            <div class="shape-options">
+                <div class="shape-card" data-shape="circle">
+                    <div class="shape-preview circle"></div>
+                    <span>Cerchio</span>
+                </div>
+                <div class="shape-card disabled" data-shape="square">
+                    <div class="shape-preview square"></div>
+                    <span>Quadrato (Coming Soon)</span>
+                </div>
+                <div class="shape-card disabled" data-shape="triangle">
+                    <div class="shape-preview triangle"></div>
+                    <span>Triangolo (Coming Soon)</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Game Overlay -->
+        <div id="game-overlay" class="hidden">
+            <div id="stats">
+                <span id="score-display">Punti: 0</span>
+                <span id="distance-display">Distanza: 0m / 500m</span>
+                <span id="level-display">Livello: 1</span>
+            </div>
+            <div id="nickname-display"></div>
+        </div>
+
+        <!-- House Choice Screen -->
+        <div id="house-screen" class="screen hidden">
+            <h2>Sei arrivato a casa!</h2>
+            <p>Vuoi ritirarti con i tuoi punti o continuare a rischiare?</p>
+            <div class="choice-buttons">
+                <button id="home-btn">Torna a casa (Salva punti)</button>
+                <button id="continue-btn">Continua (Rischia tutto)</button>
+            </div>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div id="game-over-screen" class="screen hidden">
+            <h1>GAME OVER</h1>
+            <p id="final-score">Punteggio finale: 0</p>
+            <button id="restart-btn">Riprova</button>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script src="game.js"></script>
+</body>
+</html>

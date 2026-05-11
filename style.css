@@ -1,0 +1,147 @@
+body {
+    margin: 0;
+    padding: 0;
+    background-color: #000;
+    color: #fff;
+    font-family: 'Courier New', Courier, monospace;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+}
+
+canvas {
+    display: block;
+    background-color: #000;
+}
+
+#ui-container {
+    position: absolute;
+    z-index: 10;
+    text-align: center;
+    width: 100%;
+    pointer-events: none;
+}
+
+.screen {
+    pointer-events: auto;
+    background: rgba(0, 0, 0, 0.8);
+    padding: 2rem;
+    border: 2px solid #fff;
+    display: inline-block;
+    max-width: 80%;
+}
+
+.hidden {
+    display: none !important;
+}
+
+input {
+    background: transparent;
+    border: 1px solid #fff;
+    color: #fff;
+    padding: 0.5rem;
+    font-size: 1.2rem;
+    margin-bottom: 1rem;
+    display: block;
+    width: 250px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+button {
+    background: #fff;
+    color: #000;
+    border: none;
+    padding: 0.7rem 1.5rem;
+    font-size: 1.1rem;
+    cursor: pointer;
+    font-weight: bold;
+    transition: background 0.3s;
+}
+
+button:hover {
+    background: #ccc;
+}
+
+.shape-options {
+    display: flex;
+    gap: 2rem;
+    justify-content: center;
+    margin-top: 1.5rem;
+}
+
+.shape-card {
+    cursor: pointer;
+    border: 1px solid #555;
+    padding: 1rem;
+    transition: border-color 0.3s;
+}
+
+.shape-card:hover:not(.disabled) {
+    border-color: #fff;
+}
+
+.shape-card.disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.shape-preview {
+    width: 50px;
+    height: 50px;
+    border: 2px solid #fff;
+    margin: 0 auto 0.5rem auto;
+}
+
+.circle {
+    border-radius: 50%;
+}
+
+.square {
+    /* default rectangle */
+}
+
+.triangle {
+    width: 0;
+    height: 0;
+    border-left: 25px solid transparent;
+    border-right: 25px solid transparent;
+    border-bottom: 50px solid #fff;
+    border-top: none;
+    background: transparent;
+}
+
+/* Animations */
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+.screen {
+    animation: fadeIn 0.5s ease-in-out;
+}
+
+#game-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    padding: 1rem;
+    display: flex;
+    justify-content: space-between;
+    box-sizing: border-box;
+    pointer-events: none;
+}
+
+#stats {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+}
+
+#nickname-display {
+    font-weight: bold;
+}
