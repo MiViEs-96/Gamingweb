@@ -389,6 +389,10 @@ class Player {
         ctx.save();
         ctx.translate(this.x, this.y);
 
+        // Ensure player is always white even if other things change
+        ctx.strokeStyle = '#fff';
+        ctx.fillStyle = '#fff';
+
         if (this.isSleeping) {
             // Sleeping animation: "Zzz"
             ctx.strokeStyle = '#fff';
@@ -554,6 +558,21 @@ function nextLevel() {
     state.distance = 0;
     state.isPaused = false;
     house = null;
+
+    // Reset player and objects for new level
+    player.isSleeping = false;
+    player.x = 200;
+    player.vx = 0;
+    player.vy = 0;
+
+    obstacles = [];
+    points = [];
+    windLines = [];
+    pursuer.x = -100;
+
+    state.gameSpeed = state.baseSpeed + (state.level - 1);
+    state.lastTime = performance.now();
+
     showScreen('playing');
     updateUI();
     requestAnimationFrame(gameLoop);
