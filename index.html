@@ -1,64 +1,36 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GeoSurvival Game</title>
+    <title>Village Manager</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <div id="ui-container">
-        <!-- Nickname Screen -->
-        <div id="nickname-screen" class="screen">
-            <h1>GeoSurvival</h1>
-            <input type="text" id="nickname-input" placeholder="Inserisci il tuo nickname..." maxlength="15">
-            <button id="start-btn">Inizia</button>
+        <!-- Left Stats Table -->
+        <div id="stats-panel" class="panel left">
+            <h3>Village Status</h3>
+            <table>
+                <tr><td>Coins:</td><td id="stat-coins">0</td></tr>
+                <tr><td>Food:</td><td id="stat-food">0</td></tr>
+                <tr><td>Production:</td><td id="stat-prod">0</td></tr>
+                <tr><td>Population:</td><td id="stat-pop">2</td></tr>
+                <tr><td>Adults:</td><td id="stat-adults">2</td></tr>
+                <tr><td>Children:</td><td id="stat-children">0</td></tr>
+            </table>
         </div>
 
-        <!-- Shape Selection Screen -->
-        <div id="shape-screen" class="screen hidden">
-            <h2>Scegli la tua figura</h2>
-            <div class="shape-options">
-                <div class="shape-card" data-shape="circle">
-                    <div class="shape-preview circle"></div>
-                    <span>Cerchio</span>
-                </div>
-                <div class="shape-card disabled" data-shape="square">
-                    <div class="shape-preview square"></div>
-                    <span>Quadrato (Coming Soon)</span>
-                </div>
-                <div class="shape-card disabled" data-shape="triangle">
-                    <div class="shape-preview triangle"></div>
-                    <span>Triangolo (Coming Soon)</span>
-                </div>
+        <!-- Right Menu -->
+        <div id="menu-panel" class="panel right">
+            <div class="menu-icon" id="btn-people" title="People Management">😊</div>
+            <div class="menu-icon" id="btn-build" title="Build">🔨</div>
+            <div class="menu-icon" id="btn-destroy" title="Destroy">🌾</div>
+            <div class="menu-icon" id="btn-research" title="Research">📖</div>
+
+            <div id="dropdown-content" class="hidden">
+                <!-- Content will be injected by JS -->
             </div>
-        </div>
-
-        <!-- Game Overlay -->
-        <div id="game-overlay" class="hidden">
-            <div id="stats">
-                <span id="score-display">Punti: 0</span>
-                <span id="distance-display">Distanza: 0m / 500m</span>
-                <span id="level-display">Livello: 1</span>
-            </div>
-            <div id="nickname-display"></div>
-        </div>
-
-        <!-- House Choice Screen -->
-        <div id="house-screen" class="screen hidden">
-            <h2>Sei arrivato a casa!</h2>
-            <p>Vuoi ritirarti con i tuoi punti o continuare a rischiare?</p>
-            <div class="choice-buttons">
-                <button id="home-btn">Torna a casa (Salva punti)</button>
-                <button id="continue-btn">Continua (Rischia tutto)</button>
-            </div>
-        </div>
-
-        <!-- Game Over Screen -->
-        <div id="game-over-screen" class="screen hidden">
-            <h1>GAME OVER</h1>
-            <p id="final-score">Punteggio finale: 0</p>
-            <button id="restart-btn">Riprova</button>
         </div>
     </div>
 
