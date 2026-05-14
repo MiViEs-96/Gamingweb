@@ -1,54 +1,215 @@
 /**
- * GeoSurvival Game
- * Core logic for the game
+ * Village Manager Game
  */
 
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 
+// Game Configuration
+const CONFIG = {
+    GRID_SIZE: 40,
+    TAX_INTERVAL: 120000, // 2 minutes
+    AGE_INTERVAL: 1800000, // 30 minutes
+    CHANCE_BIRTH: 0.5,
+    HUNGER_MAX: 5,
+    COST_HOUSE: 5,
+    COST_PLOT_SMALL: 1,
+    COST_PLOT_MEDIUM: 3,
+    COST_PLOT_LARGE: 10,
+    COST_DESTROY: 5
+};
+
 // Game State
 const state = {
-    screen: 'nickname', // nickname, shape, playing, house, gameover
-    nickname: localStorage.getItem('geoSurvival_nickname') || '',
-    selectedShape: null,
-    score: 0,
-    distance: 0,
-    level: 1,
-    highScore: parseInt(localStorage.getItem('geoSurvival_highScore')) || 0,
-    gameSpeed: 5,
-    baseSpeed: 5,
-    gravity: 0.8,
-    isPaused: false,
-    lastTime: 0,
-    keys: {},
-    wind: 0
+    coins: 10,
+    food: 20,
+    population: [],
+    buildings: [],
+    gridOccupancy: {}, // "x,y" => building object
+    selectedTool: null, // 'build', 'destroy', 'people', 'research'
+    buildType: null,
+    lastTick: Date.now(),
+    lastTax: Date.now(),
+    grid: [],
+    workers: {
+        small: 0,
+        medium: 0,
+        large: 0
+    }
 };
 
-// Game Objects
-let player;
-let obstacles = [];
-let points = [];
-let pursuer;
-let windLines = [];
-let house = null;
+class Building {
+    constructor(x, y, type) {
+        this.x = x;
+        this.y = y;
+        this.type = type;
+        this.w = 1;
+        this.h = 1;
+    }
 
-let lastObstacleTime = 0;
-let lastPointTime = 0;
+    draw() {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        const px = this.x * CONFIG.GRID_SIZE;
+        const py = this.y * CONFIG.GRID_SIZE;
+        const sz = CONFIG.GRID_SIZE;
 
-// UI Elements
-const screens = {
-    nickname: document.getElementById('nickname-screen'),
-    shape: document.getElementById('shape-screen'),
-    house: document.getElementById('house-screen'),
-    gameover: document.getElementById('game-over-screen'),
-    overlay: document.getElementById('game-overlay')
-};
+        if (this.type === 'house') {
+            // House with roof
+            ctx.strokeRect(px + 5, py + 15, sz - 10, sz - 20);
+            ctx.beginPath();
+            ctx.moveTo(px + 2, py + 15);
+            ctx.lineTo(px + sz / 2, py + 5);
+            ctx.lineTo(px + sz - 2, py + 15);
+            ctx.stroke();
+            // Door
+            ctx.strokeRect(px + sz/2 - 4, py + sz - 12, 8, 7);
+        } else if (this.type === 'well') {
+            ctx.beginPath();
+            ctx.arc(px + sz / 2, py + sz / 2, sz / 3, 0, Math.PI * 2);
+            ctx.stroke();
+            // Roof over well
+            ctx.beginPath();
+            ctx.moveTo(px + 5, py + 10);
+            ctx.lineTo(px + sz/2, py + 2);
+            ctx.lineTo(px + sz - 5, py + 10);
+            ctx.stroke();
+        } else if (this.type === 'road') {
+            ctx.strokeStyle = '#333';
+            ctx.strokeRect(px, py, sz, sz);
+            ctx.strokeStyle = '#fff';
+            ctx.beginPath();
+            ctx.moveTo(px + sz/2, py);
+            ctx.lineTo(px + sz/2, py + sz);
+            ctx.setLineDash([5, 5]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        } else if (this.type.startsWith('plot')) {
+            ctx.strokeRect(px + 4, py + 4, sz - 8, sz - 8);
+            // Rows
+            for(let i=1; i<4; i++) {
+                ctx.beginPath();
+                ctx.moveTo(px + 6, py + (sz/4)*i);
+                ctx.lineTo(px + sz - 6, py + (sz/4)*i);
+                ctx.stroke();
+            }
+            // Small dots for crops
+            ctx.fillStyle = '#fff';
+            for(let i=1; i<4; i++) {
+                for(let j=1; j<4; j++) {
+                    ctx.fillRect(px + (sz/4)*j - 1, py + (sz/4)*i - 1, 2, 2);
+                }
+            }
+        }
+    }
+}
 
-// Initialization
+class Person {
+    constructor(x, y, isAdult = true) {
+        this.x = x * CONFIG.GRID_SIZE;
+        this.y = y * CONFIG.GRID_SIZE;
+        this.targetX = this.x;
+        this.targetY = this.y;
+        this.isAdult = isAdult;
+        this.health = CONFIG.HUNGER_MAX;
+        this.birthTime = Date.now();
+        this.state = 'idle'; // idle, walking, working, drinking
+    }
+
+    update(dt) {
+        // Move towards target
+        const dx = this.targetX - this.x;
+        const dy = this.targetY - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist > 2) {
+            this.x += (dx / dist) * 0.5; // slow speed
+            this.y += (dy / dist) * 0.5;
+            this.state = 'walking';
+        } else {
+            this.state = 'idle';
+            // Simple AI: periodically change target
+            if (Math.random() < 0.01) {
+                const behaviors = ['home', 'work', 'well', 'idle'];
+                const b = behaviors[Math.floor(Math.random() * behaviors.length)];
+
+                if (b === 'idle') {
+                    this.targetX = this.x + (Math.random() - 0.5) * 40;
+                    this.targetY = this.y + (Math.random() - 0.5) * 40;
+                } else if (b === 'home') {
+                    const houses = state.buildings.filter(bu => bu.type === 'house');
+                    if (houses.length) {
+                        const h = houses[Math.floor(Math.random() * houses.length)];
+                        this.targetX = h.x * CONFIG.GRID_SIZE;
+                        this.targetY = h.y * CONFIG.GRID_SIZE;
+                    }
+                } else if (b === 'well') {
+                    const well = state.buildings.find(bu => bu.type === 'well');
+                    if (well) {
+                        this.targetX = well.x * CONFIG.GRID_SIZE;
+                        this.targetY = well.y * CONFIG.GRID_SIZE;
+                    }
+                } else if (b === 'work') {
+                    const plots = state.buildings.filter(bu => bu.type.startsWith('plot'));
+                    if (plots.length) {
+                        const p = plots[Math.floor(Math.random() * plots.length)];
+                        this.targetX = p.x * CONFIG.GRID_SIZE;
+                        this.targetY = p.y * CONFIG.GRID_SIZE;
+                    }
+                }
+            }
+        }
+    }
+
+    draw() {
+        ctx.fillStyle = '#fff';
+        const size = this.isAdult ? 6 : 3;
+        const cx = this.x + CONFIG.GRID_SIZE/2;
+        const cy = this.y + CONFIG.GRID_SIZE/2;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, size, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Health Bar
+        if (this.health < CONFIG.HUNGER_MAX) {
+            const barW = 20;
+            const barH = 3;
+            ctx.strokeStyle = '#fff';
+            ctx.strokeRect(cx - barW/2, cy - size - 8, barW, barH);
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(cx - barW/2, cy - size - 8, (this.health / CONFIG.HUNGER_MAX) * barW, barH);
+        }
+    }
+}
+
+function addBuilding(x, y, type, isFixed = false) {
+    const b = new Building(x, y, type);
+    b.isFixed = isFixed;
+    state.buildings.push(b);
+    state.gridOccupancy[`${x},${y}`] = b;
+}
+
 function init() {
     resize();
     window.addEventListener('resize', resize);
-    setupUIListeners();
+
+    // Initial Setup: Well at center, Road, 2 Houses, 1 Small Plot
+    const cx = Math.floor(window.innerWidth / CONFIG.GRID_SIZE / 2);
+    const cy = Math.floor(window.innerHeight / CONFIG.GRID_SIZE / 2);
+
+    addBuilding(cx, cy, 'well', true);
+    addBuilding(cx, cy + 1, 'road', true);
+    addBuilding(cx - 1, cy, 'house');
+    addBuilding(cx + 1, cy, 'house');
+    addBuilding(cx, cy - 1, 'plot_small');
+
+    // 2 Adults
+    state.population.push(new Person(cx - 1, cy));
+    state.population.push(new Person(cx + 1, cy));
+
+    setupUI();
+    requestAnimationFrame(gameLoop);
 }
 
 function resize() {
@@ -56,521 +217,310 @@ function resize() {
     canvas.height = window.innerHeight;
 }
 
-function setupUIListeners() {
-    // Fill nickname if exists
-    if (state.nickname) {
-        document.getElementById('nickname-input').value = state.nickname;
-    }
+function setupUI() {
+    document.getElementById('btn-people').onclick = () => toggleMenu('people');
+    document.getElementById('btn-build').onclick = () => toggleMenu('build');
+    document.getElementById('btn-destroy').onclick = () => toggleMenu('destroy');
+    document.getElementById('btn-research').onclick = () => toggleMenu('research');
 
-    // Nickname Submit
-    document.getElementById('start-btn').addEventListener('click', () => {
-        const input = document.getElementById('nickname-input');
-        if (input.value.trim()) {
-            state.nickname = input.value.trim();
-            localStorage.setItem('geoSurvival_nickname', state.nickname);
-            showScreen('shape');
-        } else {
-            alert('Inserisci un nickname!');
-        }
-    });
-
-    // Shape Selection
-    document.querySelectorAll('.shape-card').forEach(card => {
-        card.addEventListener('click', () => {
-            if (card.classList.contains('disabled')) return;
-            state.selectedShape = card.dataset.shape;
-            startGame();
-        });
-    });
-
-    // House Choices
-    document.getElementById('home-btn').addEventListener('click', () => {
-        savePoints();
-        resetGame();
-        showScreen('nickname');
-    });
-
-    document.getElementById('continue-btn').addEventListener('click', () => {
-        nextLevel();
-    });
-
-    // Restart
-    document.getElementById('restart-btn').addEventListener('click', () => {
-        resetGame();
-        startGame();
-    });
-
-    // Input Listeners
-    window.addEventListener('keydown', e => state.keys[e.key] = true);
-    window.addEventListener('keyup', e => state.keys[e.key] = false);
+    canvas.addEventListener('mousedown', handleCanvasClick);
 }
 
-function showScreen(screenName) {
-    state.screen = screenName;
-    Object.keys(screens).forEach(key => {
-        if (key === 'overlay') return;
-        screens[key].classList.add('hidden');
-    });
-
-    if (screens[screenName]) {
-        screens[screenName].classList.remove('hidden');
-    }
-
-    if (screenName === 'playing') {
-        screens.overlay.classList.remove('hidden');
+function toggleMenu(menu) {
+    const content = document.getElementById('dropdown-content');
+    if (state.selectedTool === menu) {
+        content.classList.add('hidden');
+        state.selectedTool = null;
     } else {
-        screens.overlay.classList.add('hidden');
+        state.selectedTool = menu;
+        content.classList.remove('hidden');
+        renderMenuContent();
     }
 }
 
-function startGame() {
-    showScreen('playing');
-    document.getElementById('nickname-display').innerText = state.nickname;
+function renderMenuContent() {
+    const content = document.getElementById('dropdown-content');
+    content.innerHTML = '';
 
-    // Reset game objects
-    player = new Player(200, canvas.height - 100, 20);
-    obstacles = [];
-    points = [];
-    pursuer = new Pursuer();
-    windLines = [];
-    house = null;
+    if (state.selectedTool === 'build') {
+        const builds = [
+            { id: 'house', name: 'House', cost: CONFIG.COST_HOUSE },
+            { id: 'plot_small', name: 'Small Plot', cost: CONFIG.COST_PLOT_SMALL },
+            { id: 'plot_medium', name: 'Medium Plot', cost: CONFIG.COST_PLOT_MEDIUM },
+            { id: 'plot_large', name: 'Large Plot', cost: CONFIG.COST_PLOT_LARGE }
+        ];
+        builds.forEach(b => {
+            const div = document.createElement('div');
+            div.className = 'build-item';
+            div.innerHTML = `${b.name} (${b.cost}c) <button onclick="setBuildType('${b.id}')">Select</button>`;
+            content.appendChild(div);
+        });
+    } else if (state.selectedTool === 'people') {
+        const adults = state.population.filter(p => p.isAdult).length;
+        const assigned = state.workers.small + state.workers.medium + state.workers.large;
+        const available = adults - assigned;
 
-    state.distance = 0;
-    state.gameSpeed = state.baseSpeed + (state.level - 1);
-    state.isPaused = false;
-    state.lastTime = performance.now();
+        content.innerHTML = `<h4>Workers</h4>`;
+        content.innerHTML += `<p>Available: ${available} / ${adults}</p>`;
 
-    requestAnimationFrame(gameLoop);
+        const types = [
+            { id: 'small', name: 'Small Plot (1)', size: 1 },
+            { id: 'medium', name: 'Medium Plot (3)', size: 3 },
+            { id: 'large', name: 'Large Plot (10)', size: 10 }
+        ];
+
+        types.forEach(t => {
+            const div = document.createElement('div');
+            div.className = 'worker-item';
+            div.innerHTML = `
+                ${t.name}: ${state.workers[t.id]}
+                <button onclick="changeWorkers('${t.id}', -${t.size})">-</button>
+                <button onclick="changeWorkers('${t.id}', ${t.size})">+</button>
+            `;
+            content.appendChild(div);
+        });
+    } else if (state.selectedTool === 'destroy') {
+        content.innerHTML = 'Click on building to destroy (Cost: 5 coins)';
+    } else if (state.selectedTool === 'research') {
+        content.innerHTML = 'Research Menu (Not available)';
+    }
 }
 
-function gameLoop(timestamp) {
-    if (state.screen !== 'playing' || state.isPaused) return;
+// Global functions for UI
+window.setBuildType = (type) => {
+    state.buildType = type;
+    document.getElementById('dropdown-content').classList.add('hidden');
+};
 
-    const deltaTime = timestamp - state.lastTime;
-    state.lastTime = timestamp;
+window.changeWorkers = (type, amount) => {
+    const adults = state.population.filter(p => p.isAdult).length;
+    const assigned = state.workers.small + state.workers.medium + state.workers.large;
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (amount > 0) {
+        if (assigned + amount <= adults) {
+            state.workers[type] += amount;
+        }
+    } else {
+        if (state.workers[type] + amount >= 0) {
+            state.workers[type] += amount;
+        }
+    }
+    renderMenuContent();
+};
 
-    update(deltaTime);
+function handleCanvasClick(e) {
+    const rect = canvas.getBoundingClientRect();
+    const gx = Math.floor((e.clientX - rect.left) / CONFIG.GRID_SIZE);
+    const gy = Math.floor((e.clientY - rect.top) / CONFIG.GRID_SIZE);
+    const key = `${gx},${gy}`;
+
+    if (state.selectedTool === 'build' && state.buildType) {
+        if (state.gridOccupancy[key]) {
+            alert('Space occupied!');
+            return;
+        }
+        let cost = 0;
+        if (state.buildType === 'house') cost = CONFIG.COST_HOUSE;
+        if (state.buildType === 'plot_small') cost = CONFIG.COST_PLOT_SMALL;
+        if (state.buildType === 'plot_medium') cost = CONFIG.COST_PLOT_MEDIUM;
+        if (state.buildType === 'plot_large') cost = CONFIG.COST_PLOT_LARGE;
+
+        if (state.coins >= cost) {
+            state.coins -= cost;
+            addBuilding(gx, gy, state.buildType);
+        } else {
+            alert('Not enough coins!');
+        }
+    } else if (state.selectedTool === 'destroy') {
+        const b = state.gridOccupancy[key];
+        if (b) {
+            if (b.isFixed) {
+                alert('Cannot destroy this!');
+                return;
+            }
+            if (state.coins >= CONFIG.COST_DESTROY) {
+                state.coins -= CONFIG.COST_DESTROY;
+
+                // If we destroy a house, we might need to kick people out if over capacity
+                // For simplicity, we just remove the building and the capacity logic in update() will handle the rest
+
+                state.buildings = state.buildings.filter(item => item !== b);
+                delete state.gridOccupancy[key];
+
+                // Recalculate workers to ensure they don't exceed plots available
+                const smallPlots = state.buildings.filter(bu => bu.type === 'plot_small').length;
+                const medPlots = state.buildings.filter(bu => bu.type === 'plot_medium').length;
+                const largePlots = state.buildings.filter(bu => bu.type === 'plot_large').length;
+
+                state.workers.small = Math.min(state.workers.small, smallPlots);
+                state.workers.medium = Math.min(state.workers.medium, Math.floor(state.workers.medium / 3) * 3); // Ensure multiples of 3
+                state.workers.medium = Math.min(state.workers.medium, medPlots * 3);
+                state.workers.large = Math.min(state.workers.large, largePlots * 10);
+
+            } else {
+                alert('Not enough coins to destroy!');
+            }
+        }
+    }
+}
+
+function gameLoop() {
+    const now = Date.now();
+    const dt = now - state.lastTick;
+    state.lastTick = now;
+
+    update(dt);
     draw();
 
     requestAnimationFrame(gameLoop);
 }
 
-function update(deltaTime) {
-    // Update wind
-    if (Math.random() < 0.01) {
-        state.wind = (Math.random() - 0.5) * (state.level * 0.5);
-        if (state.level >= 2) {
-            spawnWindLines();
+function update(dt) {
+    const now = Date.now();
+
+    // Resource Logic (per second)
+    const secondElapsed = dt / 1000;
+
+    // 1. Calculate Production
+    let currentProd = 0;
+    const smallPlotsCount = state.buildings.filter(b => b.type === 'plot_small').length;
+    const medPlotsCount = state.buildings.filter(b => b.type === 'plot_medium').length;
+    const largePlotsCount = state.buildings.filter(b => b.type === 'plot_large').length;
+
+    currentProd += Math.min(state.workers.small, smallPlotsCount) * 1.5;
+    currentProd += Math.min(Math.floor(state.workers.medium / 3), medPlotsCount) * 5;
+    currentProd += Math.min(Math.floor(state.workers.large / 10), largePlotsCount) * 20;
+
+    state.food += currentProd * secondElapsed;
+
+    // 2. Consumption and Hunger
+    for (let i = state.population.length - 1; i >= 0; i--) {
+        const p = state.population[i];
+        const consumption = p.isAdult ? 1 : 0.5;
+        const needed = consumption * secondElapsed;
+
+        if (state.food >= needed) {
+            state.food -= needed;
+            // Recover health if food available
+            if (p.health < CONFIG.HUNGER_MAX) {
+                p.health += 0.1 * secondElapsed;
+            }
+        } else {
+            state.food = 0;
+            p.health -= 1 * secondElapsed;
+            if (p.health <= 0) {
+                // Remove person
+                state.population.splice(i, 1);
+                // Auto-unassign worker if adult died
+                if (p.isAdult) {
+                    // Simple unassign from anywhere
+                    if (state.workers.large > 0) state.workers.large--;
+                    else if (state.workers.medium > 0) state.workers.medium--;
+                    else if (state.workers.small > 0) state.workers.small--;
+                }
+                continue;
+            }
+        }
+
+        p.update(dt);
+
+        // Aging
+        if (!p.isAdult && now - p.birthTime > CONFIG.AGE_INTERVAL) {
+            p.isAdult = true;
+            // Check if there is space in houses for new adult
+            const houseCapacity = state.buildings.filter(b => b.type === 'house').length * 2; // 2 adults per house
+            const adults = state.population.filter(pers => pers.isAdult).length;
+            if (adults > houseCapacity) {
+                // No space, they leave
+                state.population.splice(i, 1);
+            }
         }
     }
 
-    // Update distance
-    state.distance += state.gameSpeed * 0.05;
-    if (state.distance >= 500 && !house) {
-        spawnHouse();
+    // 3. Taxes (every 2 mins)
+    if (now - state.lastTax > CONFIG.TAX_INTERVAL) {
+        const adults = state.population.filter(p => p.isAdult).length;
+        state.coins += adults; // 1 coin per adult
+        state.lastTax = now;
     }
 
-    // Update Player
-    player.update();
+    // 4. Growth (Births and Foreigners)
+    // Check every 10 seconds for simplified performance
+    if (!state.lastGrowthCheck || now - state.lastGrowthCheck > 10000) {
+        state.lastGrowthCheck = now;
 
-    // Update Pursuer
-    pursuer.update(player);
+        const adultsCount = state.population.filter(p => p.isAdult).length;
+        const childrenCount = state.population.length - adultsCount;
+        const housesCount = state.buildings.filter(b => b.type === 'house').length;
+        const totalCapacity = housesCount * 4; // 2 adults + 2 children
+        const adultCapacity = housesCount * 2;
+        const childCapacity = housesCount * 2;
 
-    // Update Wind lines
-    windLines.forEach((line, index) => {
-        line.update();
-        if (line.x < -100 || line.x > canvas.width + 100) windLines.splice(index, 1);
-    });
+        const consumption = (adultsCount * 1) + (childrenCount * 0.5);
+        const surplus = currentProd - consumption;
 
-    // Update Obstacles
-    if (!house) {
-        if (Date.now() - lastObstacleTime > 2000 / (state.level * 0.5 + 1)) {
-            spawnObstacle();
-            lastObstacleTime = Date.now();
+        // Birth Logic
+        // 50% chance if 2 adults in a house and space for child
+        if (adultsCount >= 2 && childrenCount < childCapacity) {
+            if (Math.random() < 0.5) {
+                const cx = Math.floor(canvas.width / CONFIG.GRID_SIZE / 2);
+                const cy = Math.floor(canvas.height / CONFIG.GRID_SIZE / 2);
+                state.population.push(new Person(cx, cy, false));
+            }
+        }
+
+        // Foreigner Logic
+        // Probability = surplus / 100
+        if (surplus > 0 && adultsCount < adultCapacity) {
+            const prob = surplus / 100;
+            if (Math.random() < prob) {
+                const cx = Math.floor(canvas.width / CONFIG.GRID_SIZE / 2);
+                const cy = Math.floor(canvas.height / CONFIG.GRID_SIZE / 2);
+                state.population.push(new Person(cx, cy, true));
+            }
         }
     }
-    obstacles.forEach((obs, index) => {
-        obs.update();
-        if (obs.x + obs.width < 0) obstacles.splice(index, 1);
 
-        // Collision
-        if (checkCollision(player, obs)) {
-            gameOver();
-        }
-    });
-
-    // Update Points
-    if (!house) {
-        if (Date.now() - lastPointTime > 1000) {
-            spawnPoint();
-            lastPointTime = Date.now();
-        }
-    }
-    points.forEach((p, index) => {
-        p.update();
-        if (p.x + p.radius < 0) points.splice(index, 1);
-
-        // Collection
-        if (checkCircleCollision(player, p)) {
-            points.splice(index, 1);
-            state.score += 10;
-        }
-    });
-
-    // Speed adjustment from keys
-    if (state.keys['w'] || state.keys['W']) {
-        state.gameSpeed = Math.min(state.baseSpeed * 2 + (state.level), state.gameSpeed + 0.1);
-    } else if (state.keys['s'] || state.keys['S']) {
-        state.gameSpeed = Math.max(state.baseSpeed * 0.5, state.gameSpeed - 0.1);
-    } else {
-        const targetSpeed = state.baseSpeed + (state.level - 1);
-        if (state.gameSpeed > targetSpeed) state.gameSpeed -= 0.05;
-        if (state.gameSpeed < targetSpeed) state.gameSpeed += 0.05;
-    }
-
-    // Collision with house
-    if (house && player.x >= house.x - 50) {
-        reachHouse();
-    }
-
-    updateUI();
+    updateStats();
 }
 
 function draw() {
-    // Draw floor
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, canvas.height - 50);
-    ctx.lineTo(canvas.width, canvas.height - 50);
-    ctx.stroke();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Draw Obstacles
-    obstacles.forEach(obs => obs.draw());
-
-    // Draw Points
-    points.forEach(p => p.draw());
-
-    // Draw House
-    if (house) {
-        ctx.strokeStyle = '#fff';
-        ctx.strokeRect(house.x - 40, canvas.height - 130, 80, 80);
-        ctx.beginPath();
-        ctx.moveTo(house.x - 50, canvas.height - 130);
-        ctx.lineTo(house.x, canvas.height - 180);
-        ctx.lineTo(house.x + 50, canvas.height - 130);
-        ctx.closePath();
-        ctx.stroke();
-        house.x -= state.gameSpeed;
+    // Draw Grid
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 1;
+    for(let x=0; x<canvas.width; x+=CONFIG.GRID_SIZE) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+    }
+    for(let y=0; y<canvas.height; y+=CONFIG.GRID_SIZE) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
     }
 
-    // Draw Player
-    player.draw();
-
-    // Draw Pursuer
-    pursuer.draw();
-
-    // Draw Wind lines
-    windLines.forEach(line => line.draw());
+    state.buildings.forEach(b => b.draw());
+    state.population.forEach(p => p.draw());
 }
 
-function spawnHouse() {
-    house = { x: canvas.width + 200 };
+function updateStats() {
+    document.getElementById('stat-coins').innerText = Math.floor(state.coins);
+    document.getElementById('stat-food').innerText = Math.floor(state.food);
+
+    const adults = state.population.filter(p => p.isAdult).length;
+    const children = state.population.length - adults;
+
+    let currentProd = 0;
+    const smallPlots = state.buildings.filter(b => b.type === 'plot_small').length;
+    const medPlots = state.buildings.filter(b => b.type === 'plot_medium').length;
+    const largePlots = state.buildings.filter(b => b.type === 'plot_large').length;
+
+    currentProd += Math.min(state.workers.small, smallPlots) * 1.5;
+    currentProd += Math.min(Math.floor(state.workers.medium / 3), medPlots) * 5;
+    currentProd += Math.min(Math.floor(state.workers.large / 10), largePlots) * 20;
+
+    document.getElementById('stat-prod').innerText = currentProd.toFixed(1);
+    document.getElementById('stat-pop').innerText = state.population.length;
+    document.getElementById('stat-adults').innerText = adults;
+    document.getElementById('stat-children').innerText = children;
 }
 
-function spawnWindLines() {
-    for (let i = 0; i < 5; i++) {
-        windLines.push(new WindLine());
-    }
-}
-
-function spawnObstacle() {
-    const type = Math.random() > 0.5 ? 'triangle' : 'block';
-    if (type === 'triangle') {
-        obstacles.push(new Obstacle(canvas.width, canvas.height - 50, 30, 40, 'triangle'));
-    } else {
-        // Falling block
-        obstacles.push(new Obstacle(canvas.width + 200, 0, 40, 40, 'block'));
-    }
-}
-
-function spawnPoint() {
-    const y = canvas.height - 100 - Math.random() * 200;
-    points.push(new Point(canvas.width, y));
-}
-
-function checkCollision(circle, rect) {
-    // AABB vs Circle collision
-    let closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.width));
-    let closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.height));
-
-    let distanceX = circle.x - closestX;
-    let distanceY = circle.y - closestY;
-
-    let distanceSquared = (distanceX * distanceX) + (distanceY * distanceY);
-    return distanceSquared < (circle.radius * circle.radius);
-}
-
-function checkCircleCollision(c1, c2) {
-    let dx = c1.x - c2.x;
-    let dy = c1.y - c2.y;
-    let distance = Math.sqrt(dx * dx + dy * dy);
-    return distance < c1.radius + c2.radius;
-}
-
-function reachHouse() {
-    state.isPaused = true;
-    showScreen('house');
-    // Change animation to sleeping
-    player.isSleeping = true;
-}
-
-// Classes
-class Player {
-    constructor(x, y, radius) {
-        this.x = x;
-        this.y = y;
-        this.radius = radius;
-        this.vy = 0;
-        this.vx = 0; // Wind affect
-        this.jumpForce = -15;
-        this.isGrounded = false;
-        this.rotation = 0;
-        this.isSleeping = false;
-    }
-
-    update() {
-        if (this.isSleeping) return;
-        // Gravity
-        this.vy += state.gravity;
-
-        // Wind affect
-        if (!this.isGrounded) {
-            this.vx += state.wind * 0.1;
-            this.vy += Math.abs(state.wind) * 0.05; // Wind can slow down jump
-        } else {
-            this.vx *= 0.9; // Friction
-        }
-
-        this.y += this.vy;
-        this.x += this.vx;
-
-        // Keep player in bounds (approx)
-        if (this.x < 50) this.x = 50;
-        if (this.x > 400) this.x = 400;
-
-        // Floor collision
-        const floorY = canvas.height - 50 - this.radius;
-        if (this.y > floorY) {
-            this.y = floorY;
-            this.vy = 0;
-            this.isGrounded = true;
-        } else {
-            this.isGrounded = false;
-        }
-
-        // Jump
-        if (state.keys[' '] && this.isGrounded) {
-            this.vy = this.jumpForce;
-        }
-
-        // Variable jump height
-        if (!state.keys[' '] && this.vy < -5) {
-            this.vy = -5;
-        }
-
-        // Rolling animation
-        this.rotation += state.gameSpeed * 0.05;
-    }
-
-    draw() {
-        ctx.save();
-        ctx.translate(this.x, this.y);
-
-        if (this.isSleeping) {
-            // Sleeping animation: "Zzz"
-            ctx.strokeStyle = '#fff';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
-            ctx.stroke();
-
-            ctx.font = '20px Courier New';
-            ctx.fillStyle = '#fff';
-            const zOffset = Math.sin(Date.now() * 0.005) * 10;
-            ctx.fillText('Z', this.radius + 5, -this.radius - zOffset);
-            ctx.fillText('z', this.radius + 15, -this.radius - 10 - zOffset);
-        } else {
-            ctx.rotate(this.rotation);
-            ctx.strokeStyle = '#fff';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
-            ctx.stroke();
-            // Line inside to show rotation
-            ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.lineTo(this.radius, 0);
-            ctx.stroke();
-        }
-        ctx.restore();
-    }
-}
-
-class Obstacle {
-    constructor(x, y, width, height, type) {
-        this.x = x;
-        this.y = y;
-        this.width = width;
-        this.height = height;
-        this.type = type; // triangle, block
-        if (this.type === 'triangle') {
-            this.y = y - height;
-        }
-    }
-
-    update() {
-        if (this.type === 'block') {
-            if (this.y < canvas.height - 50 - this.height) {
-                this.y += 5; // Gravity for falling block
-            }
-        }
-        this.x -= state.gameSpeed;
-    }
-
-    draw() {
-        ctx.fillStyle = '#fff';
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 2;
-        if (this.type === 'triangle') {
-            ctx.beginPath();
-            ctx.moveTo(this.x, this.y + this.height);
-            ctx.lineTo(this.x + this.width / 2, this.y);
-            ctx.lineTo(this.x + this.width, this.y + this.height);
-            ctx.closePath();
-            ctx.fill();
-        } else {
-            ctx.fillRect(this.x, this.y, this.width, this.height);
-        }
-    }
-}
-
-class WindLine {
-    constructor() {
-        this.x = state.wind > 0 ? -50 : canvas.width + 50;
-        this.y = Math.random() * canvas.height;
-        this.speed = (Math.abs(state.wind) + 2) * (state.wind > 0 ? 1 : -1);
-        this.length = 20 + Math.random() * 30;
-    }
-
-    update() {
-        this.x += this.speed + (state.wind > 0 ? state.gameSpeed * -1 : state.gameSpeed * -1);
-        // Wind lines should move relative to wind and ground speed
-        this.x += state.wind * 2;
-    }
-
-    draw() {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
-        ctx.beginPath();
-        ctx.moveTo(this.x, this.y);
-        ctx.bezierCurveTo(this.x + 10, this.y - 10, this.x + 20, this.y + 10, this.x + this.length, this.y);
-        ctx.stroke();
-    }
-}
-
-class Point {
-    constructor(x, y) {
-        this.x = x;
-        this.y = y;
-        this.radius = 8;
-    }
-
-    update() {
-        this.x -= state.gameSpeed;
-    }
-
-    draw() {
-        ctx.fillStyle = '#ff0';
-        ctx.beginPath();
-        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-        ctx.fill();
-    }
-}
-
-class Pursuer {
-    constructor() {
-        this.x = -100;
-        this.y = canvas.height - 90;
-        this.radius = 40;
-    }
-
-    update(player) {
-        const targetSpeed = state.baseSpeed + (state.level - 1);
-        if (state.gameSpeed < targetSpeed) {
-            this.x += 1;
-        } else if (state.gameSpeed > targetSpeed) {
-            this.x -= 1;
-        }
-
-        if (this.x < -100) this.x = -100;
-
-        // Collision with player
-        if (this.x + this.radius > player.x - player.radius) {
-            gameOver();
-        }
-    }
-
-    draw() {
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        // Pacman shape
-        const mouthOpen = Math.sin(Date.now() * 0.01) * 0.2 + 0.2;
-        ctx.arc(this.x, this.y, this.radius, mouthOpen * Math.PI, (2 - mouthOpen) * Math.PI);
-        ctx.lineTo(this.x, this.y);
-        ctx.closePath();
-        ctx.stroke();
-    }
-}
-
-function gameOver() {
-    state.screen = 'gameover';
-    savePoints();
-    showScreen('gameover');
-    document.getElementById('final-score').innerText = `Punteggio finale: ${state.score}`;
-}
-
-function resetGame() {
-    state.score = 0;
-    state.distance = 0;
-    state.level = 1;
-    updateUI();
-}
-
-function nextLevel() {
-    state.level++;
-    state.distance = 0;
-    state.isPaused = false;
-    house = null;
-    showScreen('playing');
-    updateUI();
-    requestAnimationFrame(gameLoop);
-}
-
-function savePoints() {
-    if (state.score > state.highScore) {
-        state.highScore = state.score;
-        localStorage.setItem('geoSurvival_highScore', state.highScore);
-    }
-}
-
-function updateUI() {
-    document.getElementById('score-display').innerText = `Punti: ${state.score}`;
-    document.getElementById('distance-display').innerText = `Distanza: ${Math.floor(state.distance)}m / 500m`;
-    document.getElementById('level-display').innerText = `Livello: ${state.level}`;
-}
-
-// Initial Call
 init();
